@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <title>转点数助手设置</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 32px;
+        color: #202124;
+        background: #f7f8fa;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        letter-spacing: 0;
+      }
+
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        background: #ffffff;
+        border: 1px solid #d9dde5;
+        border-radius: 8px;
+        padding: 24px;
+      }
+
+      h1 {
+        margin: 0 0 20px;
+        font-size: 22px;
+      }
+
+      label {
+        display: grid;
+        gap: 8px;
+        margin: 16px 0;
+        color: #5f6368;
+      }
+
+      input,
+      textarea {
+        height: 36px;
+        padding: 0 10px;
+        color: #202124;
+        border: 1px solid #d9dde5;
+        border-radius: 4px;
+        font: inherit;
+      }
+
+      textarea {
+        min-height: 132px;
+        padding: 10px;
+        resize: vertical;
+        line-height: 1.5;
+      }
+
+      button {
+        height: 36px;
+        padding: 0 14px;
+        color: #ffffff;
+        background: #d71920;
+        border: 0;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+
+      .hint {
+        color: #5f6368;
+        line-height: 1.6;
+      }
+
+      .status {
+        margin-left: 10px;
+        color: #188038;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>转点数助手设置</h1>
+      <label>
+        默认平台
+        <input id="platformFallback" placeholder="小红书-稿定商品">
+      </label>
+      <label>
+        可选平台列表（一行一个，名称要和后台下拉选项一致）
+        <textarea id="platformOptions" placeholder="小红书-稿定商品"></textarea>
+      </label>
+      <label>
+        最小扣除量
+        <input id="minDeductAmount" type="number" min="1" step="1" placeholder="10000">
+      </label>
+      <label>
+        默认赠送原因
+        <input id="reason" placeholder="1">
+      </label>
+      <label>
+        MiniMax API Key（可选）
+        <input id="minimaxApiKey" type="password" autocomplete="off" placeholder="留空则只支持粘贴文字">
+      </label>
+      <label>
+        MiniMax API Host
+        <input id="minimaxApiHost" placeholder="https://api.minimaxi.com">
+      </label>
+      <p class="hint">
+        不填 API Key 时，助手仍可解析微信复制文字；截图可以先用 macOS 图片取字/微信复制文字后粘贴。
+        填 MiniMax API Key 后，在助手文本框里直接粘贴截图会调用 MiniMax OCR 识别文字。
+      </p>
+      <button id="save" type="button">保存</button>
+      <span class="status" id="status"></span>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

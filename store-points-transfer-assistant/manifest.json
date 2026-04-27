@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "转店铺点数助手",
+  "version": "0.1.15",
+  "description": "从微信复制的转店铺点数信息中识别店铺，并辅助填写多平台通用后台的点数转移表单。",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": [
+    "https://mustang-user-center-admin.huanleguang.com/*",
+    "https://api.minimaxi.com/*",
+    "https://api.minimax.io/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://mustang-user-center-admin.huanleguang.com/*"],
+      "js": ["src/parser.js", "src/content.js"],
+      "css": ["src/styles.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_page": "src/options.html",
+  "action": {
+    "default_title": "转点数助手"
+  }
+}
