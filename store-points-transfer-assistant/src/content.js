@@ -793,6 +793,23 @@
     return -amount;
   }
 
+  function isSingleGiftMode() {
+    return parsed?.mode === "singleGift";
+  }
+
+  function hasActionableParsedFields() {
+    if (!parsed) return false;
+    if (isSingleGiftMode()) return Boolean(parsed.singleStore);
+    return parsed.sourceStores.length > 0 && Boolean(parsed.targetStore);
+  }
+
+  function isEmptyParsedResult() {
+    return Boolean(parsed) &&
+      !isSingleGiftMode() &&
+      parsed.sourceStores.length === 0 &&
+      !parsed.targetStore;
+  }
+
   async function waitForSourceResult(expectedCount, timeoutMs = 4500) {
     const deadline = Date.now() + timeoutMs;
     let best = readSourceResult();
@@ -813,6 +830,10 @@
 
   async function fillMainForm(openTransferDialog) {
     if (!parsed) throw new Error("请先解析客户信息");
+    if (isSingleGiftMode()) {
+      await fillSingleGiftForm();
+      return;
+    }
     if (!parsed.sourceStores.length || !parsed.targetStore) {
       throw new Error("来源店铺或接收店铺没有识别完整，请先手动修正");
     }
@@ -855,6 +876,41 @@
       await fillTransferDialog();
     }
 
+    await rememberRecentPlatform(parsed.platform);
+  }
+
+  async function fillSingleGiftForm() {
+    if (!parsed?.singleStore) {
+      throw new Error("店铺没有识别完整，请先手动修正。");
+    }
+
+    await ensurePointsGiftTab();
+    parsed.platform = normalizeLegacyPlatform(parsed.platform);
+    await selectDropdownValue("平台", parsed.platform);
+    await wait(700);
+
+    await setPageFieldValue("卖家ID", parsed.singleStore, { search: true, blur: true });
+    status(`已搜索店铺：${parsed.singleStore}`);
+
+    await wait(500);
+    chooseRadio("内购点数");
+
+    const amountValue = parsed.explicitAmount === null || parsed.explicitAmount === undefined
+      ? ""
+      : String(Math.abs(parsed.explicitAmount));
+    await setPageFieldValue("赠送量", amountValue, { blur: false });
+
+    chooseRadio("不限制时长");
+
+    try {
+      await setPageFieldValue("赠送原因", parsed.reason || settings.reason || "1", { fieldType: "textarea" });
+    } catch (error) {
+      console.warn("[转点数助手] 赠送原因自动填写失败。", error);
+    }
+
+    renderResult(null, amountValue);
+    const amountText = amountValue ? `，赠送量 ${amountValue}` : "，赠送量留空";
+    status(`已填入赠送表单${amountText}。请核对后手动点击“赠送”或“强制赠送”。`);
     await rememberRecentPlatform(parsed.platform);
   }
 
@@ -938,10 +994,14 @@
     if (manualPlatformOverride && draftPlatform) parsed.platform = draftPlatform;
     else draftPlatform = normalizeLegacyPlatform(parsed.platform || draftPlatform);
     renderResult();
-    if (parsed.confidence === "high") {
+    if (isSingleGiftMode() && parsed.confidence === "high") {
+      status("已识别单店赠送信息，可以填入赠送表单。");
+    } else if (parsed.confidence === "high") {
       status("已识别来源店铺和接收店铺，可以填入后台。");
     } else {
-      status("识别结果需要检查：请补全来源店铺和接收店铺。");
+      status(isSingleGiftMode()
+        ? "识别结果需要检查：请补全店铺。"
+        : "识别结果需要检查：请补全来源店铺和接收店铺。");
     }
   }
 
@@ -951,6 +1011,16 @@
     parsed.platform = normalizeLegacyPlatform(root.querySelector("[data-field='platform']").value.trim());
     draftPlatform = parsed.platform;
     manualPlatformOverride = true;
+    if (isSingleGiftMode()) {
+      parsed.singleStore = root.querySelector("[data-field='store']").value.trim();
+      parsed.sourceStores = [];
+      parsed.targetStore = "";
+      parsed.sourceQuery = parsed.singleStore;
+      parsed.reason = root.querySelector("[data-field='reason']").value.trim() || settings.reason || "1";
+      const explicitAmount = root.querySelector("[data-field='amount']").value.trim();
+      parsed.explicitAmount = explicitAmount ? Math.abs(Number.parseInt(explicitAmount, 10)) : null;
+      return;
+    }
     parsed.sourceStores = root.querySelector("[data-field='sources']").value
       .split(/[,，;；、\n]+/)
       .map((item) => item.trim())
@@ -960,6 +1030,20 @@
     parsed.reason = root.querySelector("[data-field='reason']").value.trim() || settings.reason || "1";
     const explicitAmount = root.querySelector("[data-field='amount']").value.trim();
     parsed.explicitAmount = explicitAmount ? Number.parseInt(explicitAmount, 10) : null;
+  }
+
+  function updateActionControls() {
+    const root = document.getElementById(ASSISTANT_ID);
+    if (!root) return;
+    const fillButton = root.querySelector("[data-action='fill']");
+    const prepareButton = root.querySelector("[data-action='prepare']");
+    if (!fillButton || !prepareButton) return;
+    const singleMode = isSingleGiftMode();
+    const canFill = hasActionableParsedFields();
+    fillButton.textContent = singleMode ? "填入赠送表单" : "填入后台";
+    fillButton.disabled = busy || !canFill;
+    prepareButton.hidden = singleMode;
+    prepareButton.disabled = busy || !canFill;
   }
 
   function renderResult(sourceResult, computedAmount) {
@@ -984,6 +1068,7 @@
 
     if (!parsed) {
       result.innerHTML = `
+        <div class="pta-mode pta-mode-idle">等待解析：未进入任何模式</div>
         <label>平台<select data-field="platform">${platformSelect}</select></label>
         <div class="pta-shortcuts">
           ${shortcutButtons || '<div class="pta-empty">最近用过的平台会显示在这里。</div>'}
@@ -991,15 +1076,46 @@
         <div class="pta-hint">截图或文字里没带平台时，会先用这里的默认平台；你也可以先手动切换。</div>
         <div class="pta-empty">粘贴客户转点数文字后会在这里预览。</div>
       `;
+      updateActionControls();
       return;
     }
 
-    const amountValue = parsed.explicitAmount || computedAmount || "";
+    const amountValue = parsed.explicitAmount ?? computedAmount ?? "";
+    if (isEmptyParsedResult()) {
+      result.innerHTML = `
+        <div class="pta-mode pta-mode-idle">未识别到可操作店铺</div>
+        <label>平台<select data-field="platform">${platformSelect}</select></label>
+        <div class="pta-shortcuts">
+          ${shortcutButtons || '<div class="pta-empty">最近用过的平台会显示在这里。</div>'}
+        </div>
+        <div class="pta-hint">这类内容通常是 OCR 返回的空摘要，例如“来源店铺：无 / 接收店铺：无”。请粘贴客户原话，或直接把客户聊天截图重新粘进上方文本框。</div>
+      `;
+      updateActionControls();
+      return;
+    }
+
+    if (isSingleGiftMode()) {
+      result.innerHTML = `
+        <div class="pta-mode pta-mode-single">当前模式：单店赠送/加点</div>
+        <label>平台<select data-field="platform">${platformSelect}</select></label>
+        <div class="pta-shortcuts">
+          ${shortcutButtons || '<div class="pta-empty">最近用过的平台会显示在这里。</div>'}
+        </div>
+        <label>店铺<input data-field="store" value="${escapeHtml(parsed.singleStore)}"></label>
+        <label>赠送原因<input data-field="reason" value="${escapeHtml(parsed.reason || settings.reason || "1")}"></label>
+        <label>赠送量<input data-field="amount" placeholder="没写点数时留空，手动填写" value="${escapeHtml(amountValue)}"></label>
+        <div class="pta-hint">识别依据：没有转移关键词，且只识别到 1 个店铺。只填赠送表单，不打开转移弹窗，不自动提交。</div>
+      `;
+      updateActionControls();
+      return;
+    }
+
     const matchedText = sourceResult
       ? `${sourceResult.matched.length}/${parsed.sourceStores.length} 个来源店铺，最大内购点数 ${sourceResult.maxInner}`
       : "填表后自动读取后台结果";
 
     result.innerHTML = `
+      <div class="pta-mode pta-mode-transfer">当前模式：转移扣点</div>
       <label>平台<select data-field="platform">${platformSelect}</select></label>
       <div class="pta-shortcuts">
         ${shortcutButtons || '<div class="pta-empty">最近用过的平台会显示在这里。</div>'}
@@ -1008,8 +1124,9 @@
       <label>接收店铺<input data-field="target" value="${escapeHtml(parsed.targetStore)}"></label>
       <label>赠送原因<input data-field="reason" value="${escapeHtml(parsed.reason || settings.reason || "1")}"></label>
       <label>固定扣除量<input data-field="amount" placeholder="留空则自动按后台点数计算" value="${escapeHtml(amountValue)}"></label>
-      <div class="pta-hint">来源结果：${escapeHtml(matchedText)}</div>
+      <div class="pta-hint">识别依据：检测到“点数转/转到/转给”等转移关键词，或识别到多个店铺。来源结果：${escapeHtml(matchedText)}</div>
     `;
+    updateActionControls();
   }
 
   function escapeHtml(value) {
@@ -1046,6 +1163,7 @@
       status(error.message || String(error), "error");
     } finally {
       setBusy(false);
+      updateActionControls();
     }
   }
 
@@ -1176,7 +1294,7 @@
     return [
       "请从截图中提取与转店铺点数有关的文字。",
       "只输出原始有效信息，不要解释，不要加标题。",
-      "必须保留平台、来源店铺、接收店铺、点数数字、转移方向。",
+      "必须保留平台、店铺名、点数数字、转移方向；如果只有一个店铺，也要保留这个店铺名。",
       "如果截图是微信聊天，只提取客户消息里要求操作的店铺信息。"
     ].join("\n");
   }
@@ -1214,6 +1332,11 @@
     root.querySelector(".pta-result").addEventListener("change", (event) => {
       if (!event.target.matches("[data-field='platform']")) return;
       applyPlatformSelection(event.target.value, { announce: false });
+    });
+    root.querySelector(".pta-result").addEventListener("input", (event) => {
+      if (!event.target.matches("[data-field]")) return;
+      updateParsedFromInputs();
+      updateActionControls();
     });
     root.querySelector("[data-action='parse']").addEventListener("click", parseCurrentText);
     root.querySelector("[data-action='fill']").addEventListener("click", () => withBusy(async () => {

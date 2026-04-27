@@ -25,7 +25,16 @@
     "客户",
     "截图",
     "麻烦",
-    "帮忙"
+    "帮忙",
+    "无",
+    "暂无",
+    "没有",
+    "未识别",
+    "未提供",
+    "未知",
+    "空",
+    "none",
+    "null"
   ]);
 
   const PLATFORM_RULES = [
@@ -70,18 +79,31 @@
 
   function cleanupStoreName(raw) {
     let name = String(raw || "")
+      .replace(/^(?:平台|来源店铺|来源店铺名|接收的?店铺|接收店铺|目标店铺|转入店铺|转出店铺|扣除店铺|原店铺|卖家ID|店铺|店名|用户|点数数字|转移方向|方向|赠送量|扣除量|点数)\s*[:=]?\s*/g, "")
       .replace(/^[\s,;、。.!！?？:：\-—>到给]+/, "")
       .replace(/[\s,;、。.!！?？:：\-—>到给]+$/, "")
+      .replace(/^(?:平台|来源店铺|来源店铺名|接收的?店铺|接收店铺|目标店铺|转入店铺|转出店铺|扣除店铺|原店铺|卖家ID|店铺|店名|用户|点数数字|转移方向|方向|赠送量|扣除量|点数)\s*[:=]?\s*/g, "")
       .replace(/^(接收的?店铺|接收店铺|目标店铺|转入店铺|转给|转到|给|到)\s*/g, "")
       .replace(/^(转出店铺|扣除店铺|来源店铺|原店铺|卖家ID)\s*/g, "")
       .replace(/\s*(店铺|店名|卖家ID)$/g, "")
       .trim();
 
     name = name.replace(/\s{2,}/g, " ");
-    if (STORE_STOP_WORDS.has(name)) return "";
+    const normalizedName = name.toLowerCase();
+    if (STORE_STOP_WORDS.has(name) || STORE_STOP_WORDS.has(normalizedName)) return "";
+    if (isPlatformValue(name)) return "";
     if (/^\d+$/.test(name)) return "";
     if (name.length < 2 || name.length > 32) return "";
     return name;
+  }
+
+  function isPlatformValue(name) {
+    const value = String(name || "");
+    return /(稿定商品|稳定商品|欢乐逛|TBGR|小时达|微信小店|微信小商店|分销)/i.test(value) &&
+      PLATFORM_RULES.some((rule) => {
+        rule.keyword.lastIndex = 0;
+        return rule.keyword.test(value);
+      });
   }
 
   function splitStoreCandidates(segment) {
@@ -144,6 +166,21 @@
     return null;
   }
 
+  function parseGiftAmount(text) {
+    const value = parseExplicitAmount(text);
+    return value === null ? null : Math.abs(value);
+  }
+
+  function stripSingleGiftNoise(text) {
+    return normalizeText(text)
+      .replace(/(?:赠送量|赠送|加点数|加点|加|补点数|补点|点数)\s*[:=]?\s*-?\d{1,9}\s*(?:点|点数)?/gi, " ")
+      .replace(/-?\d{1,9}\s*(?:点|点数)/gi, " ")
+      .replace(/\b-?\d{1,9}\b/g, " ")
+      .replace(/(?:平台|来源店铺|接收店铺|目标店铺|点数数字|转移方向|请|麻烦|帮忙|给|向|给店铺|店铺|卖家ID|赠送|加点数|加点|加|补点数|补点|点数|无|暂无|未识别|未提供)/g, " ")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
+
   function parseTransferPairs(text) {
     const normalized = normalizeText(text);
     const markers = [];
@@ -196,10 +233,49 @@
     const sources = uniq(pairs.sources).filter(function removeTargetFromSources(source) {
       return source !== target;
     });
+    const hasTransferMarker = (() => {
+      TRANSFER_MARKER.lastIndex = 0;
+      return TRANSFER_MARKER.test(text);
+    })();
+    const singleCandidates = hasTransferMarker ? [] : splitStoreCandidates(stripSingleGiftNoise(text));
+
+    if (!hasTransferMarker && singleCandidates.length === 1) {
+      const singleStore = singleCandidates[0];
+      return {
+        rawText: text,
+        mode: "singleGift",
+        platform: inferPlatform(text, settings),
+        singleStore,
+        sourceStores: [],
+        targetStore: "",
+        sourceQuery: singleStore,
+        explicitAmount: parseGiftAmount(text),
+        reason: settings.reason || "1",
+        confidence: singleStore ? "high" : "needs_review"
+      };
+    }
+
+    if (!hasTransferMarker && sources.length === 0 && target && singleCandidates.length <= 1) {
+      const singleStore = singleCandidates[0] || target;
+      return {
+        rawText: text,
+        mode: "singleGift",
+        platform: inferPlatform(text, settings),
+        singleStore,
+        sourceStores: [],
+        targetStore: "",
+        sourceQuery: singleStore,
+        explicitAmount: parseGiftAmount(text),
+        reason: settings.reason || "1",
+        confidence: singleStore ? "high" : "needs_review"
+      };
+    }
 
     return {
       rawText: text,
+      mode: "transfer",
       platform: inferPlatform(text, settings),
+      singleStore: "",
       sourceStores: sources,
       targetStore: target,
       sourceQuery: sources.join(","),
